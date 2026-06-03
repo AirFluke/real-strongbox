@@ -31,18 +31,23 @@ dynamic_pg_revoke_username() {
 }
 
 dynamic_reap() {
-  local id rec state path kind created expires meta tries now
+  local id rec state path kind created expires meta tries last_attempt now
   now="$(date +%s)"
   for id in $(storage_list leases); do
     rec="$(storage_get leases "$id")"
-    IFS='|' read -r state path kind created expires meta tries <<<"$rec"
+    IFS='|' read -r state path kind created expires meta tries last_attempt <<<"$rec"
     [[ "$kind" == "dynamic-postgres" ]] || continue
     if [[ "$state" == "active" && "$expires" -le "$now" ]]; then
+      # Check if we should retry based on exponential backoff: 2^tries * 60 seconds
+      local backoff=$(( (2 ** tries) * 60 ))
+      if (( now - last_attempt < backoff )); then
+        continue
+      fi
       if dynamic_pg_revoke_username "$meta"; then
-        printf 'revoked|%s|%s|%s|%s|%s|%s\n' "$path" "$kind" "$created" "$expires" "$meta" "$tries" | storage_put leases "$id"
+        printf 'revoked|%s|%s|%s|%s|%s|%s|%s\n' "$path" "$kind" "$created" "$expires" "$meta" "$tries" "$now" | storage_put leases "$id"
       else
         tries=$((tries + 1))
-        printf 'revocation_pending|%s|%s|%s|%s|%s|%s\n' "$path" "$kind" "$created" "$expires" "$meta" "$tries" | storage_put leases "$id"
+        printf 'revocation_pending|%s|%s|%s|%s|%s|%s|%s\n' "$path" "$kind" "$created" "$expires" "$meta" "$tries" "$now" | storage_put leases "$id"
       fi
     fi
   done

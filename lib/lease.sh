@@ -14,7 +14,7 @@ lease_create() {
   id="$(random_b64 18 | tr '/+' '_-')"
   now="$(date +%s)"
   exp="$((now + ttl))"
-  printf 'active|%s|%s|%s|%s|%s|0\n' "$path" "$kind" "$now" "$exp" "$meta" | storage_put leases "$id"
+  printf 'active|%s|%s|%s|%s|%s|0|0\n' "$path" "$kind" "$now" "$exp" "$meta" 0 0 | storage_put leases "$id"
   printf '%s' "$id"
 }
 

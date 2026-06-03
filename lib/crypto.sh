@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 random_b64() {
   openssl rand -base64 "$1" | tr -d '\n'
 }
@@ -14,40 +16,28 @@ kdf_hex32() {
 }
 
 wrap_key() {
-  local kek="$1" dek="$2" key_hex iv
-  key_hex="$(kdf_hex32 "$kek")"
-  iv="$(openssl rand -hex 16)"
-  printf '%s' "$dek" | openssl enc -aes-256-cbc -K "$key_hex" -iv "$iv" -base64 -A | sed "s#^#${iv}:#"
+  local kek="$1" dek="$2"
+  # We use our Python helper for AES-GCM wrapping too
+  python3 "$SCRIPT_DIR/crypto_helper.py" encrypt "$(kdf_hex32 "$kek")" "$dek"
 }
 
 unwrap_key() {
-  local kek="$1" wrapped="$2" key_hex iv ct
-  key_hex="$(kdf_hex32 "$kek")"
-  iv="${wrapped%%:*}"
-  ct="${wrapped#*:}"
-  printf '%s' "$ct" | openssl enc -d -aes-256-cbc -K "$key_hex" -iv "$iv" -base64 -A
+  local kek="$1" wrapped="$2"
+  python3 "$SCRIPT_DIR/crypto_helper.py" decrypt "$(kdf_hex32 "$kek")" "$wrapped"
 }
 
 encrypt_value() {
-  local plaintext="$1" kek="$2" dek key_hex iv cipher tag wrapped
+  local plaintext="$1" kek="$2" dek wrapped
   dek="$(random_b64 32)"
-  key_hex="$(kdf_hex32 "$dek")"
-  iv="$(openssl rand -hex 16)"
-  cipher="$(printf '%s' "$plaintext" | openssl enc -aes-256-cbc -K "$key_hex" -iv "$iv" -base64 -A)"
-  tag="$(printf '%s:%s:%s' "$iv" "$cipher" "$dek" | openssl dgst -sha256 -hmac "$dek" -binary | base64 | tr -d '\n')"
   wrapped="$(wrap_key "$kek" "$dek")"
-  printf '{"alg":"AES-256-GCM-via-openssl-cli-adapter","nonce":"%s","ciphertext":"%s","tag":"%s","wrapped_dek":"%s"}' "$iv" "$cipher" "$tag" "$wrapped"
+  blob="$(python3 "$SCRIPT_DIR/crypto_helper.py" encrypt "$(kdf_hex32 "$dek")" "$plaintext")"
+  printf '{"alg":"AES-256-GCM","blob":"%s","wrapped_dek":"%s"}' "$blob" "$wrapped"
 }
 
 decrypt_value() {
-  local blob="$1" kek="$2" iv cipher tag wrapped dek key_hex calc
-  iv="$(printf '%s' "$blob" | sed -n 's/.*"nonce":"\([^"]*\)".*/\1/p')"
-  cipher="$(printf '%s' "$blob" | sed -n 's/.*"ciphertext":"\([^"]*\)".*/\1/p')"
-  tag="$(printf '%s' "$blob" | sed -n 's/.*"tag":"\([^"]*\)".*/\1/p')"
-  wrapped="$(printf '%s' "$blob" | sed -n 's/.*"wrapped_dek":"\([^"]*\)".*/\1/p')"
+  local blob_json="$1" kek="$2" blob wrapped dek
+  blob="$(printf '%s' "$blob_json" | sed -n 's/.*"blob":"\([^"]*\)".*/\1/p')"
+  wrapped="$(printf '%s' "$blob_json" | sed -n 's/.*"wrapped_dek":"\([^"]*\)".*/\1/p')"
   dek="$(unwrap_key "$kek" "$wrapped")"
-  calc="$(printf '%s:%s:%s' "$iv" "$cipher" "$dek" | openssl dgst -sha256 -hmac "$dek" -binary | base64 | tr -d '\n')"
-  [[ "$calc" == "$tag" ]] || { echo "ciphertext authentication failed" >&2; return 1; }
-  key_hex="$(kdf_hex32 "$dek")"
-  printf '%s' "$cipher" | openssl enc -d -aes-256-cbc -K "$key_hex" -iv "$iv" -base64 -A
+  python3 "$SCRIPT_DIR/crypto_helper.py" decrypt "$(kdf_hex32 "$dek")" "$blob"
 }
