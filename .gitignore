@@ -2,3 +2,5 @@
 root-token.txt
 *.log
 /tmp/
+root-token.txt
+.cluster-state
