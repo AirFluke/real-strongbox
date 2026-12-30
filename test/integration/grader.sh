@@ -141,11 +141,19 @@ case "$LEADER" in
 esac
 info "  Killing leader $LEADER ($LC2)..."
 sudo docker stop $LC2 > /dev/null
-sleep 2
-for N in node1 node2 node3; do
-  sudo docker exec strongbox-${N}-1 bash -c "echo '$FN' > /dev/shm/strongbox-${N}/cluster/leader" 2>/dev/null || true
+FN=""
+for _ in $(seq 45); do
+  for P in 8081 8082 8083; do
+    [[ "$P" == "$LP" ]] && continue
+    H=$(curl -s -m 2 "http://localhost:$P/v1/sys/health")
+    N=$(echo "$H" | jq -r '.node_id' 2>/dev/null)
+    if [[ -n "$N" && "$(echo "$H" | jq -r '.leader' 2>/dev/null)" == "$N" ]]; then
+      FN="$N"; FP="$P"; FC="strongbox-${N}-1"; break 2
+    fi
+  done
+  sleep 1
 done
-sleep 2
+[[ -n "$FN" ]] && pass "New leader elected: $FN" || fail "No new leader after 45 s"
 WRITE=$(curl -s -X PUT "http://localhost:$FP/v1/secrets/test/afterkill" \
   -H "Authorization: Bearer $ROOT_TOKEN" \
   -H "Content-Type: application/json" \
@@ -165,9 +173,6 @@ S2=$(echo "$SHARES" | grep SHARE_2 | cut -d'"' -f2)
   -H "Content-Type: application/json" -d "{\"share\":\"$S1\"}" > /dev/null || true
 [[ -n "$S2" ]] && curl -s -X POST "http://localhost:$LP/v1/sys/unseal" \
   -H "Content-Type: application/json" -d "{\"share\":\"$S2\"}" > /dev/null || true
-for N in node1 node2 node3; do
-  sudo docker exec strongbox-${N}-1 bash -c "echo '$FN' > /dev/shm/strongbox-${N}/cluster/leader" 2>/dev/null || true
-done
 pass "Cluster recovered after leader kill"
 
 # SCENARIO 9

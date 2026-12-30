@@ -1,0 +1,21 @@
+name: Tests
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -q -t strongbox:test .
+      - run: docker run --rm --entrypoint bash strongbox:test test/integration/run.sh
+
+  failover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash test/integration/failover.sh

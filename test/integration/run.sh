@@ -66,11 +66,9 @@ lease_state="$(grep -R '^revoked|' "$STRONGBOX_DATA_DIR/leases" || true)"
 [[ -n "$lease_state" ]] || fail "expired dynamic lease is revoked by reaper"
 pass "expired dynamic lease is revoked by reaper"
 
-cluster_elect node2
+consensus_handle_heartbeat '{"term":2,"leader_id":"node2"}' >/dev/null
 not_leader="$(route_request PUT /v1/secrets/app/db '{"data":{"x":"lost"}}' "Bearer $root" || true)"
-[[ -z "$not_leader" || "$not_leader" == *'not leader'* ]] || fail "old leader refuses writes after election"
-pass "old leader refuses writes after election"
-cluster_elect node1
+contains "$not_leader" '"leader":"node2"' "old leader refuses writes after election"
 
 "$ROOT/bin/strongbox-verify" >/dev/null
 audit_file="$(audit_log_file)"

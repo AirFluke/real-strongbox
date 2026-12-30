@@ -44,7 +44,7 @@ serve_once() {
     if [[ -z "$result" ]]; then
       result='{"error":"request failed"}'
     fi
-    status=$([[ "$result" == *sealed* ]] && echo 503 || echo 403)
+    status=$([[ "$result" == *sealed* || "$result" == *"no quorum"* ]] && echo 503 || echo 403)
   fi
   http_response "$status" "$result"
 }

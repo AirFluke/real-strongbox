@@ -168,8 +168,8 @@ secret_latest_version() {
 secret_write() {
   local token="$1" path="$2" body="$3" data version blob
   require_unsealed || return 1
-  cluster_require_leader >/dev/null || return 1
   auth_check "$token" "secret/${path}" write || { printf '{"error":"forbidden"}'; return 1; }
+  cluster_require_leader || return 1
   data="$(json_data_object "$body")"
   [[ -n "$data" ]] || data="$body"
   version="$(($(secret_latest_version "$path") + 1))"
@@ -215,7 +215,7 @@ route_request() {
     "POST /v1/sys/consensus/heartbeat") consensus_handle_heartbeat "$body" ;;
     PUT\ /v1/secrets/*) secret_write "$token" "${path#/v1/secrets/}" "$body" ;;
     GET\ /v1/secrets/*) version="$(printf '%s' "$query" | sed -n 's/^version=\([0-9][0-9]*\)$/\1/p')"; secret_read "$token" "${path#/v1/secrets/}" "$version" ;;
-    DELETE\ /v1/secrets/*) require_unsealed && auth_check "$token" "secret/${path#/v1/secrets/}" delete && storage_delete secrets "${path#/v1/secrets/}" && audit_append "$(token_hash "$token")" delete "secret/${path#/v1/secrets/}" 204 ;;
+    DELETE\ /v1/secrets/*) require_unsealed && auth_check "$token" "secret/${path#/v1/secrets/}" delete && cluster_require_leader && storage_delete secrets "${path#/v1/secrets/}" && audit_append "$(token_hash "$token")" delete "secret/${path#/v1/secrets/}" 204 ;;
     GET\ /v1/dynamic-postgres/*) require_unsealed && auth_check "$token" "dynamic-postgres/${path#/v1/dynamic-postgres/}" read && dynamic_pg_read "${path#/v1/dynamic-postgres/}" ;;
     "POST /v1/auth/revoke") auth_check "$token" /v1/auth/revoke write || { printf '{"error":"forbidden"}'; return 1; }; token_revoke "$(json_field "$body" token)"; audit_append "$(token_hash "$token")" revoke /v1/auth/revoke 204 ;;
     "POST /v1/auth/login") printf '{"token":"%s","policies":"%s"}' "$(user_login "$(json_field "$body" username)" "$(json_field "$body" password)")" "$(json_field "$body" username)" ;;

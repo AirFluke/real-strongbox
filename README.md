@@ -76,7 +76,15 @@ After smoke testing, use nginx on `:8080` as the public cluster endpoint. The in
 
 ## Election Protocol
 
-Each node has a term number, a known node list, and a current leader hint. A node accepts writes only when its local leader value matches its own node id. Elections increment the term and replace the leader hint. In a real deployment, vote requests must be granted only once per term and only to candidates visible from a majority partition. This implementation keeps that logic inspectable in `lib/consensus.sh`: majority is calculated from the configured node list, writes are gated through `cluster_require_leader`, and followers return a leader hint instead of accepting mutations. During a 2-1 partition, only the majority side should advance the term and elect a new leader; the minority side must keep rejecting writes because it cannot prove quorum. If the leader dies mid-write, the write either finishes before leadership changes or is rejected by the new term's leader gate.
+Each node keeps a term number, a role, its vote and the current leader. The logic is in `lib/consensus.sh`.
+
+- **Electing:** a node that hears nothing from a leader for 10 to 15 seconds starts a new term and asks for votes. It needs a majority, and each node votes once per term. Nodes that heard from a leader in the last 10 seconds refuse to vote.
+- **Writing:** before every secret write or delete, the leader must get a fresh reply from a majority. Without one it answers `503 {"error":"no quorum"}`. Followers answer `{"error":"not leader"}` and name the leader.
+- **Partitions:** in a 2-1 split, only the side with two nodes can elect a leader or accept writes. A cut-off leader refuses writes at once and steps down after 10 seconds.
+
+`test/integration/failover.sh` checks this on a real three-node cluster by cutting off and killing leaders.
+
+**Known limits:** secrets, tokens and policies are not copied between nodes, so a new leader does not have what the old one stored. The internal endpoints (`init-internal`, `unseal-internal` and `consensus/*`) have no authentication, so do not expose node ports to untrusted networks.
 
 ## Dynamic PostgreSQL Revocation
 
