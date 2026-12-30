@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-BASE_URL="${BASE_URL:-http://54.226.66.62}"
-ROOT_TOKEN="${ROOT_TOKEN:-t4T1QjE7Z332E6AoSk+S5gY2kljtK4ucbmua4LNS4a/MPGd/KLBE/CdYk7nHlQFi}"
+BASE_URL="${BASE_URL:-http://localhost:8081}"
+ROOT_TOKEN="${ROOT_TOKEN:?Set ROOT_TOKEN, see scripts/prepare-grader.sh}"
 NODE1="http://localhost:8081"
 NODE2="http://localhost:8082"
 NODE3="http://localhost:8083"
@@ -12,6 +12,18 @@ green='\033[0;32m'; red='\033[0;31m'; yellow='\033[1;33m'; nc='\033[0m'
 pass() { echo -e "${green}PASS${nc}: $1"; ((PASS++)); return 0; }
 fail() { echo -e "${red}FAIL${nc}: $1"; ((FAIL++)); return 0; }
 info() { echo -e "\n${yellow}--- $1 ---${nc}"; }
+# Prints "node port" for the current leader, waiting for an election if needed.
+find_leader() {
+  local p h n
+  for _ in $(seq 45); do
+    for p in "$@"; do
+      h=$(curl -s -m 2 "http://localhost:$p/v1/sys/health")
+      n=$(echo "$h" | jq -r '.node_id' 2>/dev/null)
+      if [[ -n "$n" && "$(echo "$h" | jq -r '.leader' 2>/dev/null)" == "$n" ]]; then echo "$n $p"; return; fi
+    done
+    sleep 1
+  done
+}
 http_code() { curl -s -o /dev/null -w "%{http_code}" "$@"; }
 
 echo "================================================"
@@ -68,13 +80,7 @@ DLAT=$(echo "$RLAT" | jq -r '.data.password' 2>/dev/null)
 info "SCENARIO 4: Policy enforcement"
 LEADER=$(curl -s "$BASE_URL/v1/sys/health" | jq -r '.leader' 2>/dev/null)
 LC="strongbox-${LEADER}-1"
-LN="$LEADER"
-sudo docker exec $LC bash -c '. /app/lib/http.sh; policy_put "grader-read" "secret/app/*|read"; user_put "graderuser" "graderpass123" "grader-read"' 2>/dev/null
-for N in node1 node2 node3; do
-  [[ "$N" != "$LN" ]] && sudo docker exec $LC tar -C /dev/shm/strongbox-${LN} -cf - policies users 2>/dev/null | \
-    sudo docker exec -i strongbox-${N}-1 tar -C /dev/shm/strongbox-${N} -xf - 2>/dev/null || true
-done
-
+sudo docker exec $LC bash -c '. /app/lib/http.sh; cluster_change policy_put "grader-read" "secret/app/*|read"; cluster_change user_put "graderuser" "graderpass123" "grader-read"' 2>/dev/null
 SCOPED=$(curl -s -X POST "$BASE_URL/v1/auth/login" \
   -H "Content-Type: application/json" \
   -d '{"username":"graderuser","password":"graderpass123"}' | jq -r '.token' 2>/dev/null)
@@ -125,7 +131,7 @@ sudo docker stop strongbox-postgres-1 > /dev/null
 sleep 35
 sudo docker start strongbox-postgres-1 > /dev/null
 sleep 10
-sudo docker exec $LC /app/bin/strongbox reap 2>/dev/null
+for N in node1 node2 node3; do sudo docker exec "strongbox-${N}-1" /app/bin/strongbox reap >/dev/null 2>&1; done
 PG=$(sudo docker exec strongbox-postgres-1 psql -U postgres -t -c \
   "SELECT rolname FROM pg_roles WHERE rolname='$DYN_USER'" 2>/dev/null | tr -d ' \n')
 [[ -z "$PG" ]] && pass "Role cleaned up automatically after DB restart" || fail "Role still exists: $PG"
@@ -141,18 +147,7 @@ case "$LEADER" in
 esac
 info "  Killing leader $LEADER ($LC2)..."
 sudo docker stop $LC2 > /dev/null
-FN=""
-for _ in $(seq 45); do
-  for P in 8081 8082 8083; do
-    [[ "$P" == "$LP" ]] && continue
-    H=$(curl -s -m 2 "http://localhost:$P/v1/sys/health")
-    N=$(echo "$H" | jq -r '.node_id' 2>/dev/null)
-    if [[ -n "$N" && "$(echo "$H" | jq -r '.leader' 2>/dev/null)" == "$N" ]]; then
-      FN="$N"; FP="$P"; FC="strongbox-${N}-1"; break 2
-    fi
-  done
-  sleep 1
-done
+read -r FN FP <<<"$(find_leader $(for P in 8081 8082 8083; do [[ "$P" == "$LP" ]] || echo "$P"; done))"
 [[ -n "$FN" ]] && pass "New leader elected: $FN" || fail "No new leader after 45 s"
 WRITE=$(curl -s -X PUT "http://localhost:$FP/v1/secrets/test/afterkill" \
   -H "Authorization: Bearer $ROOT_TOKEN" \
@@ -164,24 +159,24 @@ VER=$(echo "$WRITE" | jq -r '.version' 2>/dev/null)
 info "  Restoring killed node $LEADER..."
 sudo docker start $LC2 > /dev/null
 sleep 3
-sudo docker exec $FC tar -C /dev/shm/strongbox-${FN} -cf - . 2>/dev/null | \
-  sudo docker exec -i $LC2 tar -C /dev/shm/strongbox-${LEADER} -xf - 2>/dev/null || true
-SHARES=$(cat /home/ubuntu/strongbox/.cluster-state 2>/dev/null || cat /opt/strongbox/.cluster-state 2>/dev/null || echo "")
+sleep 5 # The leader sends the restarted node a copy
+SHARES=$(cat .cluster-state 2>/dev/null || echo "")
 S1=$(echo "$SHARES" | grep SHARE_1 | cut -d'"' -f2)
 S2=$(echo "$SHARES" | grep SHARE_2 | cut -d'"' -f2)
 [[ -n "$S1" ]] && curl -s -X POST "http://localhost:$LP/v1/sys/unseal" \
   -H "Content-Type: application/json" -d "{\"share\":\"$S1\"}" > /dev/null || true
 [[ -n "$S2" ]] && curl -s -X POST "http://localhost:$LP/v1/sys/unseal" \
   -H "Content-Type: application/json" -d "{\"share\":\"$S2\"}" > /dev/null || true
-pass "Cluster recovered after leader kill"
+BACK=$(curl -s "http://localhost:$LP/v1/secrets/test/afterkill" -H "Authorization: Bearer $ROOT_TOKEN" | jq -r '.data.test' 2>/dev/null)
+[[ "$BACK" == "after-kill" ]] && pass "Restarted node has the write it missed" || fail "Restarted node is missing data"
 
 # SCENARIO 9
 info "SCENARIO 9: Partition 2-1"
 LEADER=$(curl -s "$BASE_URL/v1/sys/health" | jq -r '.leader' 2>/dev/null)
 sudo docker network disconnect strongbox_default strongbox-node3-1 2>/dev/null || \
   sudo docker network disconnect strongbox_strongbox-net strongbox-node3-1 2>/dev/null || true
-sleep 5
-MW=$(curl -s -X PUT "http://localhost:8082/v1/secrets/test/partition" \
+read -r _ MP <<<"$(find_leader 8081 8082)"
+MW=$(curl -s -X PUT "http://localhost:$MP/v1/secrets/test/partition" \
   -H "Authorization: Bearer $ROOT_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"data":{"test":"majority"}}')
@@ -192,19 +187,23 @@ sudo docker exec strongbox-node3-1 /app/bin/strongbox route PUT \
   /v1/secrets/test/partition '{"data":{"x":"minority"}}' "Bearer $ROOT_TOKEN" > /dev/null 2>&1
 [[ $? -ne 0 ]] && pass "Minority node3 rejects writes (exit $?)" || fail "Minority accepted write"
 
-sudo docker network connect strongbox_default strongbox-node3-1 2>/dev/null || \
-  sudo docker network connect strongbox_strongbox-net strongbox-node3-1 2>/dev/null || true
+sudo docker network connect --alias node3 strongbox_default strongbox-node3-1 2>/dev/null || \
+  sudo docker network connect --alias node3 strongbox_strongbox-net strongbox-node3-1 2>/dev/null || true
 
 # SCENARIO 10
 info "SCENARIO 10: Audit tamper detection"
-ANODE="strongbox-node2-1"
-ALOG="/dev/shm/strongbox-node2/audit/audit.log"
+sleep 5
+read -r AN AP <<<"$(find_leader 8081 8082 8083)"
+ANODE="strongbox-${AN}-1"
+ALOG="/dev/shm/strongbox-${AN}/audit/audit.log"
 
 # Ensure the chosen node has audit entries to verify and tamper.
-curl -s -X PUT "http://localhost:8082/v1/secrets/audit/tamper-probe" \
-  -H "Authorization: Bearer $ROOT_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"data":{"probe":"audit"}}' > /dev/null
+for _ in 1 2; do
+  curl -s -X PUT "http://localhost:$AP/v1/secrets/audit/tamper-probe" \
+    -H "Authorization: Bearer $ROOT_TOKEN" \
+    -H "Content-Type: application/json" \
+    -d '{"data":{"probe":"audit"}}' > /dev/null
+done
 
 ENTRIES=$(sudo docker exec "$ANODE" bash -c "test -f '$ALOG' && wc -l < '$ALOG' || echo 0" 2>/dev/null | tr -d ' ')
 if [[ "$ENTRIES" -lt 2 ]]; then
@@ -228,3 +227,4 @@ echo "================================================"
 echo " RESULTS: $PASS passed, $FAIL failed"
 echo "================================================"
 [[ "$FAIL" -eq 0 ]] && echo -e "${green}ALL SCENARIOS PASSED${nc}" || echo -e "${red}$FAIL SCENARIO(S) FAILED${nc}"
+[[ "$FAIL" -eq 0 ]]

@@ -4,7 +4,10 @@ StrongBox is a Bash-first distributed secrets-manager engine for the HNG DevOps 
 
 ## Run Locally
 
+The nodes sign their messages to each other with a shared key, so create one first:
+
 ```bash
+echo "STRONGBOX_CLUSTER_KEY=$(openssl rand -hex 32)" >> .env
 docker compose up --build
 curl http://localhost:8081/v1/sys/health
 ```
@@ -79,12 +82,25 @@ After smoke testing, use nginx on `:8080` as the public cluster endpoint. The in
 Each node keeps a term number, a role, its vote and the current leader. The logic is in `lib/consensus.sh`.
 
 - **Electing:** a node that hears nothing from a leader for 10 to 15 seconds starts a new term and asks for votes. It needs a majority, and each node votes once per term. Nodes that heard from a leader in the last 10 seconds refuse to vote.
-- **Writing:** before every secret write or delete, the leader must get a fresh reply from a majority. Without one it answers `503 {"error":"no quorum"}`. Followers answer `{"error":"not leader"}` and name the leader.
+- **Writing:** the leader makes the change, sends its data to the other nodes, and reports success only once a majority have stored it. Without a majority it answers `503 {"error":"no quorum"}`. Followers answer `503 {"error":"not leader"}` and name the leader; nginx on port 8080 finds the leader for you.
+- **Keeping data:** nodes only vote for a candidate whose data is at least as new as theirs, so a new leader has every write that was reported as successful.
 - **Partitions:** in a 2-1 split, only the side with two nodes can elect a leader or accept writes. A cut-off leader refuses writes at once and steps down within about 15 seconds.
 
 `test/integration/failover.sh` checks this on a real three-node cluster by cutting off and killing leaders.
 
-**Known limits:** secrets, tokens and policies are not copied between nodes, so a new leader does not have what the old one stored. The internal endpoints (`init-internal`, `unseal-internal` and `consensus/*`) have no authentication, so do not expose node ports to untrusted networks.
+## Replication and Restarts
+
+Secrets, tokens, policies, users and the wrapped encryption key are copied to every node. Leases, dynamic logins and audit logs stay on the node that created them.
+
+Data is held in memory, so a restarted node comes back empty. The leader sends it a fresh copy, and it stays sealed until someone enters the unseal shares.
+
+**Known limits**
+
+- If two nodes restart at the same time, the cluster cannot recover by itself.
+- The leader sends all its data on every write. That suits a small vault, not a large one.
+- Followers can lag by a few seconds, and stop answering reads after 10 seconds without a leader. A revoked token may work on a lagging node for that long.
+- Expired database logins are removed only when `strongbox reap` runs.
+- Traffic between nodes is signed but not encrypted. Use TLS or a private network.
 
 ## Dynamic PostgreSQL Revocation
 
@@ -92,7 +108,9 @@ Reads from `dynamic-postgres/{role}` create a unique login role and return it wi
 
 ## Seal and Unseal
 
-The service boots sealed after init. `/v1/sys/unseal` accepts one Shamir share at a time. Once the threshold is reached, the reconstructed buffer is overwritten and submitted shares are truncated. `/v1/sys/seal` removes the active key material and restores sealed mode.
+Secrets are encrypted with a key-encryption key (KEK). The KEK is stored only in wrapped form, encrypted with a master key that is split into Shamir shares and never saved. `/v1/sys/unseal` takes one share at a time. At the threshold, the shares rebuild the master key, which opens the KEK. Wrong shares cannot, and are rejected.
+
+While a node is unsealed, the open KEK is in its in-memory data directory. `/v1/sys/seal` deletes it from the node that receives the request.
 
 ## Nonce Strategy
 

@@ -1,3 +1,4 @@
+name: strongbox
 services:
   node1:
     container_name: strongbox-node1-1
@@ -8,6 +9,7 @@ services:
       STRONGBOX_LEADER_ID: node1
       STRONGBOX_PEERS: http://node2:8080,http://node3:8080
       STRONGBOX_DATA_DIR: /dev/shm/strongbox-node1
+      STRONGBOX_CLUSTER_KEY: ${STRONGBOX_CLUSTER_KEY:?see Run Locally in README.md}
       STRONGBOX_AUDIT_KEY: ${STRONGBOX_AUDIT_KEY:-dev-audit-key-change-me}
       STRONGBOX_DEFAULT_TTL: ${STRONGBOX_DEFAULT_TTL:-30}
       STRONGBOX_MAX_TTL: ${STRONGBOX_MAX_TTL:-300}
@@ -24,6 +26,7 @@ services:
       STRONGBOX_LEADER_ID: node1
       STRONGBOX_PEERS: http://node1:8080,http://node3:8080
       STRONGBOX_DATA_DIR: /dev/shm/strongbox-node2
+      STRONGBOX_CLUSTER_KEY: ${STRONGBOX_CLUSTER_KEY:?see Run Locally in README.md}
       STRONGBOX_AUDIT_KEY: ${STRONGBOX_AUDIT_KEY:-dev-audit-key-change-me}
       STRONGBOX_DEFAULT_TTL: ${STRONGBOX_DEFAULT_TTL:-30}
       STRONGBOX_MAX_TTL: ${STRONGBOX_MAX_TTL:-300}
@@ -40,6 +43,7 @@ services:
       STRONGBOX_LEADER_ID: node1
       STRONGBOX_PEERS: http://node1:8080,http://node2:8080
       STRONGBOX_DATA_DIR: /dev/shm/strongbox-node3
+      STRONGBOX_CLUSTER_KEY: ${STRONGBOX_CLUSTER_KEY:?see Run Locally in README.md}
       STRONGBOX_AUDIT_KEY: ${STRONGBOX_AUDIT_KEY:-dev-audit-key-change-me}
       STRONGBOX_DEFAULT_TTL: ${STRONGBOX_DEFAULT_TTL:-30}
       STRONGBOX_MAX_TTL: ${STRONGBOX_MAX_TTL:-300}

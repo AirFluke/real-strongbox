@@ -10,6 +10,9 @@ if [[ ! -f .env ]]; then
   sed -i "s/change-this-64-byte-random-value/${audit_key}/" .env
 fi
 
+touch .env
+grep -q '^STRONGBOX_CLUSTER_KEY=.' .env || echo "STRONGBOX_CLUSTER_KEY=$(openssl rand -hex 32)" >>.env
+
 chmod +x bin/strongbox bin/strongbox-verify lib/shamir.py test/integration/run.sh scripts/*.sh
 if [[ "${KEEP_STATE:-0}" != "1" ]]; then
   docker compose down --remove-orphans >/dev/null 2>&1 || true

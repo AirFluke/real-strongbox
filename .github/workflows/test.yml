@@ -19,3 +19,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: bash test/integration/failover.sh
+
+  grader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/prepare-grader.sh >/dev/null
+      - run: . ./.cluster-state && ROOT_TOKEN="$ROOT_TOKEN" bash test/integration/grader.sh

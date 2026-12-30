@@ -8,6 +8,9 @@ BASE_URL="${BASE_URL:-http://localhost:8081}"
 
 chmod +x bin/strongbox bin/strongbox-verify lib/shamir.py scripts/*.sh test/integration/*.sh 2>/dev/null || true
 
+touch .env
+grep -q '^STRONGBOX_CLUSTER_KEY=.' .env || echo "STRONGBOX_CLUSTER_KEY=$(openssl rand -hex 32)" >>.env
+
 sudo docker compose down --remove-orphans >/dev/null 2>&1 || true
 sudo docker compose up -d --build --force-recreate
 
@@ -28,10 +31,6 @@ SHARE_3="$(printf '%s' "$INIT" | jq -r '.shares[2]')"
 curl -fsS -X POST "$BASE_URL/v1/sys/unseal" -H "Content-Type: application/json" -d "{\"share\":\"$SHARE_1\"}" >/dev/null
 curl -fsS -X POST "$BASE_URL/v1/sys/unseal" -H "Content-Type: application/json" -d "{\"share\":\"$SHARE_2\"}" >/dev/null
 
-for node in node1 node2 node3; do
-  sudo docker exec "strongbox-${node}-1" bash -c "mkdir -p /dev/shm/strongbox-${node}/cluster; echo node1 > /dev/shm/strongbox-${node}/cluster/leader; if [ '$node' = node1 ]; then echo leader > /dev/shm/strongbox-${node}/cluster/role; else echo follower > /dev/shm/strongbox-${node}/cluster/role; fi" >/dev/null 2>&1 || true
-done
-
 cat > .cluster-state <<EOF
 ROOT_TOKEN="$ROOT_TOKEN"
 SHARE_1="$SHARE_1"
@@ -49,4 +48,4 @@ echo "Health:"
 curl -s "$BASE_URL/v1/sys/health" | jq .
 echo
 echo "Run grader with:"
-echo "ROOT_TOKEN='$ROOT_TOKEN' BASE_URL='$BASE_URL' bash /home/ubuntu/strongbox/test/integration/grader.sh"
+echo "ROOT_TOKEN='$ROOT_TOKEN' BASE_URL='$BASE_URL' bash test/integration/grader.sh"

@@ -48,9 +48,6 @@ token_policies() {
 auth_check() {
   local token="$1" path="$2" cap="$3" rec status expires policies p rule_prefix rule_caps match_prefix
   [[ -n "$token" ]] || return 1
-  if [[ -f "$STRONGBOX_DATA_DIR/seal/root_token" ]] && [[ "$(cat "$STRONGBOX_DATA_DIR/seal/root_token")" == "$token" ]]; then
-    return 0
-  fi
   rec="$(token_record "$token" 2>/dev/null || true)"
   [[ -n "$rec" ]] || return 1
   IFS='|' read -r status expires policies <<<"$rec"
@@ -75,14 +72,15 @@ user_put() {
   printf '%s|%s|%s\n' "$hash" "$salt" "$policies" | storage_put users "$username"
 }
 
-user_login() {
+# Prints the user's policies if the password is right.
+user_verify() {
   local username="$1" password="$2" rec hash salt policies current_hash
   rec="$(storage_get users "$username")"
   [[ -n "$rec" ]] || return 1
   IFS='|' read -r hash salt policies <<<"$rec"
   current_hash="$(printf '%s' "$password" | argon2 "$salt" -id -e)"
   if [[ "$current_hash" == "$hash" ]]; then
-    token_create "$policies" 3600
+    printf '%s' "$policies"
   else
     return 1
   fi

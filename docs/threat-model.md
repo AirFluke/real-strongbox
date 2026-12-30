@@ -6,10 +6,12 @@ StrongBox is built to reduce accidental disclosure of application secrets and to
 
 - Secret values at rest are encrypted with a per-secret data key wrapped by the in-memory key-encryption key.
 - Bearer tokens are opaque random values; only token hashes are used as server-side lookup keys.
-- Revocation is synchronous: once a token record is marked revoked, the next authorization check fails.
+- A revocation is confirmed once a majority of nodes have stored it. A lagging node may accept the token for up to 10 seconds more.
 - Audit entries are chained with an HMAC over each entry and the previous entry hash.
 - Dynamic PostgreSQL leases are tracked until the target-side role is revoked or marked `revocation_pending` for retry.
 - A minority partition is not allowed to accept writes.
+- Unseal shares are checked: only a valid set can open the wrapped encryption key.
+- Messages between nodes are signed with a shared key and expire after 30 seconds.
 
 ## Not Protected
 
