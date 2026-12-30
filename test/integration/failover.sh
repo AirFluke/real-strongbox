@@ -49,6 +49,9 @@ if [[ -n "$NEW" ]]; then
 else
   bad "majority side elects a new leader (none after 45 s)"
 fi
+check "cut-off leader still refuses writes once replaced" "$(write node1)" '"error":"no'
+# It re-checks every few seconds, so stepping down can lag behind the election.
+for _ in $(seq 20); do [[ "$(leader_of node1)" != node1 ]] && break; sleep 1; done
 if [[ "$(leader_of node1)" != node1 ]]; then ok "cut-off leader steps down"; else bad "cut-off leader steps down"; fi
 
 docker network connect --alias node1 "$NET" strongbox-node1-1

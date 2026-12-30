@@ -80,7 +80,7 @@ Each node keeps a term number, a role, its vote and the current leader. The logi
 
 - **Electing:** a node that hears nothing from a leader for 10 to 15 seconds starts a new term and asks for votes. It needs a majority, and each node votes once per term. Nodes that heard from a leader in the last 10 seconds refuse to vote.
 - **Writing:** before every secret write or delete, the leader must get a fresh reply from a majority. Without one it answers `503 {"error":"no quorum"}`. Followers answer `{"error":"not leader"}` and name the leader.
-- **Partitions:** in a 2-1 split, only the side with two nodes can elect a leader or accept writes. A cut-off leader refuses writes at once and steps down after 10 seconds.
+- **Partitions:** in a 2-1 split, only the side with two nodes can elect a leader or accept writes. A cut-off leader refuses writes at once and steps down within about 15 seconds.
 
 `test/integration/failover.sh` checks this on a real three-node cluster by cutting off and killing leaders.
 
