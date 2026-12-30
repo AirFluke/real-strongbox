@@ -81,7 +81,7 @@ After smoke testing, use nginx on `:8080` as the public cluster endpoint. The in
 
 Each node keeps a term number, a role, its vote and the current leader. The logic is in `lib/consensus.sh`.
 
-- **Electing:** a node that hears nothing from a leader for 10 to 15 seconds starts a new term and asks for votes. It needs a majority, and each node votes once per term. Nodes that heard from a leader in the last 10 seconds refuse to vote.
+- **Electing:** a node that hears nothing from a leader for 10 to 15 seconds starts a new term and asks for votes. It needs a majority, and each node votes once per term. Nodes that heard from a leader in the last 7 seconds refuse to vote. After a tied vote, nodes try again 5 to 10 seconds later.
 - **Writing:** the leader makes the change, sends its data to the other nodes, and reports success only once a majority have stored it. Without a majority it answers `503 {"error":"no quorum"}`. Followers answer `503 {"error":"not leader"}` and name the leader; nginx on port 8080 finds the leader for you.
 - **Keeping data:** nodes only vote for a candidate whose data is at least as new as theirs, so a new leader has every write that was reported as successful.
 - **Partitions:** in a 2-1 split, only the side with two nodes can elect a leader or accept writes. A cut-off leader refuses writes at once and steps down within about 15 seconds.
